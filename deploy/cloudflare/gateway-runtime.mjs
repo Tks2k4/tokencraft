@@ -1,5 +1,6 @@
 export const gatewayPort = 4000;
 export const journalHost = "tokencraft-provider-state.invalid";
+export const walletHost = "tokencraft-wallet.invalid";
 
 export const stripeCheckoutSecrets = [
   "TOKENCRAFT_CHECKOUT_DATABASE_URL",
@@ -52,6 +53,11 @@ export function gatewayRuntime(env) {
   const catalog = env.TOKENCRAFT_PROVIDER_CATALOG;
   const artcraft = env.TOKENCRAFT_ARTCRAFT_INFERENCE;
   const usesConnectors = Boolean(catalog || artcraft);
+  const walletServiceId = env.TOKENCRAFT_CRAFT_WALLET_VPC_SERVICE_ID;
+  if (walletServiceId && (!env.CRAFT_WALLET?.fetch ||
+      !/^[A-Za-z0-9_-]{43}$/.test(env.TOKENCRAFT_CRAFT_WALLET_KEY ?? ""))) {
+    throw new Error("Craft Wallet read-only billing requires the private binding and app key");
+  }
   if (!DATABASE_URL || !SESSION_SECRET || !TOKENCRAFT_DEMO_PAYLOAD_KEY || !CONSOLE_ORIGIN) {
     throw new Error("TokenCraft gateway settings are missing");
   }
@@ -61,6 +67,7 @@ export function gatewayRuntime(env) {
   }
   return {
     usesConnectors,
+    walletServiceId,
     entrypoint: usesConnectors ? ["/usr/local/bin/node", "/opt/tokencraft/provider-pilot.mjs"] : [
       "/bin/sh", "-ec",
       'umask 077; printf \'%s\\n\' \'{"version":1,"offers":[]}\' > "$TOKENCRAFT_CORE_CATALOG"; exec /usr/local/bin/api-gateway',
@@ -82,6 +89,11 @@ export function gatewayRuntime(env) {
       }),
       ...stripeRuntime(env),
       ...storageCraftRuntime(env),
+      ...(walletServiceId && {
+        TOKENCRAFT_CRAFT_WALLET_ORIGIN: `http://${walletHost}`,
+        TOKENCRAFT_CRAFT_WALLET_KEY: env.TOKENCRAFT_CRAFT_WALLET_KEY,
+        TOKENCRAFT_CRAFT_WALLET_READ_ONLY: "true",
+      }),
       ...(env.TOKENCRAFT_DISABLE_BYOK_AND_WORKFLOWS === "true" && {
         TOKENCRAFT_DISABLE_BYOK_AND_WORKFLOWS: "true",
       }),

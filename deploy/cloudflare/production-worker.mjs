@@ -1,8 +1,15 @@
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { gatewayRoutes } from "./production-routes.mjs";
-import { gatewayName, gatewayPort, gatewayRuntime, journalHost, stagesStripeCheckout } from "./gateway-runtime.mjs";
+import { gatewayName, gatewayPort, gatewayRuntime, journalHost, stagesStripeCheckout, walletHost } from "./gateway-runtime.mjs";
+import { forwardWalletRead } from "./wallet-outbound.mjs";
 
 export { ProviderJobState, ProviderStateOutbound } from "./provider-job-state.mjs";
+
+export class WalletOutbound extends WorkerEntrypoint {
+  fetch(request) {
+    return forwardWalletRead(request, this.env.CRAFT_WALLET, this.env.TOKENCRAFT_CRAFT_WALLET_KEY);
+  }
+}
 
 async function gatewayInstance(env) {
   return env.GATEWAY.getByName(await gatewayName(env), { locationHint: "enam" });
@@ -22,9 +29,12 @@ export class Gateway extends DurableObject {
   ready = false;
 
   async start(container) {
-    const { usesConnectors, entrypoint, processEnv } = gatewayRuntime(this.env);
+    const { usesConnectors, walletServiceId, entrypoint, processEnv } = gatewayRuntime(this.env);
     if (usesConnectors) {
       await container.interceptOutboundHttp(journalHost, this.ctx.exports.ProviderStateOutbound);
+    }
+    if (walletServiceId) {
+      await container.interceptOutboundHttp(walletHost, this.ctx.exports.WalletOutbound);
     }
     if (!container.running) {
       container.start({

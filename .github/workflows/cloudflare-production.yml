@@ -218,6 +218,7 @@ jobs:
           VITE_API_BASE_URL: ""
           VITE_TOKENCRAFT_STATIC_PREVIEW: "false"
           TOKENCRAFT_STORAGE_CRAFT_ORIGIN: ${{ vars.TOKENCRAFT_STORAGE_CRAFT_ORIGIN }}
+          TOKENCRAFT_CRAFT_WALLET_VPC_SERVICE_ID: ${{ vars.TOKENCRAFT_CRAFT_WALLET_VPC_SERVICE_ID }}
           NEEDS_IMAGE: ${{ steps.plan.outputs.needs_image }}
         run: |
           set -euo pipefail

@@ -29,6 +29,10 @@ const providerPilot = process.env.TOKENCRAFT_PROVIDER_PILOT === "true";
 const artcraft = process.env.TOKENCRAFT_ARTCRAFT_INFERENCE === "true";
 const connectors = providerPilot || artcraft;
 const stripe = stagesStripeCheckout(process.env.TOKENCRAFT_STRIPE_CHECKOUT);
+const walletServiceId = process.env.TOKENCRAFT_CRAFT_WALLET_VPC_SERVICE_ID || undefined;
+if (walletServiceId && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(walletServiceId)) {
+  throw new Error("Set the Craft Wallet VPC service ID to the private service UUID");
+}
 const busyGateway = connectors || stripe;
 const disableByokAndWorkflows = process.env.TOKENCRAFT_DISABLE_BYOK_AND_WORKFLOWS !== "false";
 const catalog = providerPilot
@@ -60,7 +64,9 @@ console.log(JSON.stringify({
     TOKENCRAFT_ARTCRAFT_ISSUER: "https://auth.craft.ing/realms/artcraft",
     TOKENCRAFT_ARTCRAFT_CLIENT_ID: "craft-tokencraft",
     TOKENCRAFT_STORAGE_CRAFT_ORIGIN: process.env.TOKENCRAFT_STORAGE_CRAFT_ORIGIN || undefined,
+    TOKENCRAFT_CRAFT_WALLET_VPC_SERVICE_ID: walletServiceId ?? "",
   },
+  ...(walletServiceId && { vpc_services: [{ binding: "CRAFT_WALLET", service_id: walletServiceId }] }),
   triggers: { crons: busyGateway ? ["* * * * *"] : [] },
   ...(busyGateway && { observability: { enabled: true, logs: { invocation_logs: false } } }),
   assets: {

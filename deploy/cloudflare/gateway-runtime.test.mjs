@@ -109,3 +109,18 @@ test("staged Stripe reaches the gateway with checkout purchases paused", async (
   }
   assert.throws(() => gatewayRuntime({ ...staged, TOKENCRAFT_STRIPE_CHECKOUT: "open" }), /Unknown Cloudflare Stripe/);
 });
+
+test("the Wallet VPC binding enables billing reads without hosted checkout", async () => {
+  const secret = "a".repeat(43);
+  const disabled = { ...runtime, TOKENCRAFT_CRAFT_WALLET_KEY: secret };
+  assert.equal(gatewayRuntime(disabled).processEnv.TOKENCRAFT_CRAFT_WALLET_ORIGIN, undefined);
+  const enabled = { ...disabled, TOKENCRAFT_CRAFT_WALLET_VPC_SERVICE_ID: "service-id", CRAFT_WALLET: { fetch() {} } };
+  const { processEnv } = gatewayRuntime(enabled);
+  assert.equal(processEnv.TOKENCRAFT_CRAFT_WALLET_ORIGIN, "http://tokencraft-wallet.invalid");
+  assert.equal(processEnv.TOKENCRAFT_CRAFT_WALLET_READ_ONLY, "true");
+  assert.equal(processEnv.TOKENCRAFT_CHECKOUT_PROCESSOR, undefined);
+  assert.throws(() => gatewayRuntime({ ...enabled, CRAFT_WALLET: undefined }), /private binding/);
+  assert.notEqual(await gatewayName(enabled), await gatewayName({
+    ...enabled, TOKENCRAFT_CRAFT_WALLET_VPC_SERVICE_ID: "replacement",
+  }));
+});
