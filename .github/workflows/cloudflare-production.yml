@@ -241,6 +241,7 @@ jobs:
         if: steps.release.outputs.current == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.TOKENCRAFT_PRODUCTION_CLOUDFLARE_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          CRAFT_WALLET_SERVICE_ID: ${{ vars.TOKENCRAFT_CRAFT_WALLET_VPC_SERVICE_ID }}
         shell: bash
         run: |
           set -euo pipefail
@@ -257,10 +258,11 @@ jobs:
           ')
           if ! npx --offline --yes "wrangler@$WRANGLER_VERSION" secret list --format json --config "$RUNNER_TEMP/wrangler.json" |
             jq -e --arg pilot "$TOKENCRAFT_PROVIDER_PILOT" --arg artcraft "$TOKENCRAFT_ARTCRAFT_INFERENCE" \
-              --arg stripe "$TOKENCRAFT_STRIPE_CHECKOUT" --argjson stripeSecrets "$stripe_secrets" '
+              --arg stripe "$TOKENCRAFT_STRIPE_CHECKOUT" --arg wallet "$CRAFT_WALLET_SERVICE_ID" --argjson stripeSecrets "$stripe_secrets" '
               (["DATABASE_URL", "SESSION_SECRET", "TOKENCRAFT_DEMO_PAYLOAD_KEY", "TOKENCRAFT_ARTCRAFT_CLIENT_SECRET"] +
                 (if $pilot == "true" then ["FAL_KEY"] else [] end) +
                 (if $artcraft == "true" then ["TOKENCRAFT_PROVIDER_CREDENTIAL_KEY"] else [] end) +
+                (if $wallet != "" then ["TOKENCRAFT_CRAFT_WALLET_KEY"] else [] end) +
                 (if $stripe == "paused" then $stripeSecrets else [] end)) as $required |
               ($required - [.[] | select(.type == "secret_text") | .name]) == []' >/dev/null; then
             echo '::error::Unable to verify all required encrypted Worker secrets for the selected profile.'
@@ -307,8 +309,9 @@ jobs:
                   ($disabled == "false") as $enabled | .byok == $enabled and .workflows == $enabled
                 ' >/dev/null
               curl -fsS --max-time 15 "$PRODUCTION_ORIGIN/v1/commerce" |
-                jq -e --arg stripe "$TOKENCRAFT_STRIPE_CHECKOUT" '
+                jq -e --arg stripe "$TOKENCRAFT_STRIPE_CHECKOUT" --arg wallet "$CRAFT_WALLET_SERVICE_ID" '
                   ($stripe == "paused") as $staged | .managed_credits == $staged and .checkout == $staged
+                    and (.craft_wallet // false) == ($wallet != "")
                 ' >/dev/null
               if [[ "$TOKENCRAFT_STRIPE_CHECKOUT" == paused ]]; then
                 webhook_status=$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' \
