@@ -1,4 +1,4 @@
-//! Confidential OpenID Connect client for the ArtCraft Keycloak realm.
+//! Confidential OpenID Connect client for ArtCraft ID.
 
 use std::time::Duration;
 
@@ -8,7 +8,7 @@ use chrono::Utc;
 use hmac::{Hmac, Mac};
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use reqwest::{Client, Url};
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub const PROVIDER: &str = "artcraft";
@@ -70,6 +70,19 @@ struct Claims {
   email_verified: Option<bool>,
   name: Option<String>,
   craft_user_id: Option<String>,
+  artcraft_session_ref: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct ArtcraftSession {
+  issuer: String,
+  subject: String,
+  reference: String,
+}
+
+#[derive(Deserialize)]
+struct SessionStatus {
+  active: bool,
 }
 
 pub struct Identity {
@@ -78,6 +91,7 @@ pub struct Identity {
   pub email: Option<String>,
   pub email_verified: bool,
   pub name: Option<String>,
+  pub(crate) session: Option<ArtcraftSession>,
 }
 
 impl Identity {
@@ -111,7 +125,7 @@ impl ArtcraftAuth {
     );
     ensure!(
       issuer.path() != "/",
-      "ArtCraft sign-in requires a Keycloak realm issuer"
+      "ArtCraft sign-in requires a realm issuer URL"
     );
     let http = Client::builder()
       .redirect(reqwest::redirect::Policy::none())
@@ -159,6 +173,7 @@ impl ArtcraftAuth {
       ("code_challenge", &challenge),
       ("code_challenge_method", "S256"),
     ]);
+    url.query_pairs_mut().append_pair("claims", r#"{"id_token":{"artcraft_session_ref":{"essential":true}}}"#);
     if reauthenticate {
       url.query_pairs_mut().extend_pairs([("max_age", "0"), ("prompt", "login")]);
     }
@@ -242,6 +257,13 @@ impl ArtcraftAuth {
       !claims.sub.is_empty() && claims.sub.len() <= 255 && claims.sub.bytes().all(|byte| byte.is_ascii_graphic()),
       "invalid ArtCraft ID token subject"
     );
+    let session = match claims.artcraft_session_ref {
+      Some(reference) if valid_session_reference(&reference) => Some(ArtcraftSession {
+        issuer: self.issuer.to_string(), subject: claims.sub.clone(), reference,
+      }),
+      None if self.issuer.as_str() != PRODUCTION_ISSUER => None,
+      _ => return Err(anyhow!("missing or invalid ArtCraft session reference")),
+    };
     let email = claims.email.filter(|email| {
       email.len() <= 254
         && !email.chars().any(char::is_whitespace)
@@ -255,7 +277,7 @@ impl ArtcraftAuth {
         None => expected,
         Some(claim) if expected.as_deref() == Some(claim.as_str()) => Some(claim),
         Some(_) => {
-          tracing::warn!("Keycloak Craft user ID does not match the verified subject");
+          tracing::warn!("ArtCraft user ID does not match the verified subject");
           None
         }
       }
@@ -264,6 +286,7 @@ impl ArtcraftAuth {
     };
     Ok(Identity {
       craft_user_id,
+      session,
       subject: format!("{}#{}", self.issuer, claims.sub),
       email,
       email_verified: claims.email_verified == Some(true),
@@ -271,6 +294,25 @@ impl ArtcraftAuth {
         .name
         .filter(|name| !name.is_empty() && name.chars().count() <= 100),
     })
+  }
+
+  pub(crate) async fn session_active(&self, session: &ArtcraftSession) -> Result<bool> {
+    if self.issuer.as_str() != session.issuer {
+      return Ok(false);
+    }
+    let status: SessionStatus = read_json(
+      self.http
+        .post(self.endpoint("session/check")?)
+        .form(&[
+          ("client_id", &self.client_id),
+          ("client_secret", &self.secret),
+          ("subject", &session.subject),
+          ("reference", &session.reference),
+        ])
+        .send()
+        .await,
+    ).await?;
+    Ok(status.active)
   }
 
   fn callback(&self) -> Result<Url> {
@@ -284,6 +326,13 @@ impl ArtcraftAuth {
 
 fn setting(key: &str) -> Option<String> {
   std::env::var(key).ok().filter(|value| !value.trim().is_empty())
+}
+
+fn valid_session_reference(value: &str) -> bool {
+  let mut parts = value.split('.');
+  (0..3).all(|_| parts.next().is_some_and(|part| {
+    URL_SAFE_NO_PAD.decode(part).is_ok_and(|bytes| bytes.len() == 32)
+  })) && parts.next().is_none()
 }
 
 fn parse_url(value: &str, hosted: bool) -> Result<Url> {
